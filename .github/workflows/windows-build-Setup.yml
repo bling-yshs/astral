@@ -1,4 +1,4 @@
-name: 构建 Windows EXE 安装包
+name: 🛠️ 构建安装包 (Build Installers)
 
 on:
   push:
@@ -96,4 +96,85 @@ jobs:
         with:
           name: astral-windows-x64-setup
           path: Output/astral-windows-x64-setup.exe
+          if-no-files-found: error
+
+  build-android:
+    name: 📱 Android 安装包 (Android APK)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Keep Flutter compatible with the versions in android/settings.gradle.kts.
+      FLUTTER_VERSION: '3.44.9'
+    steps:
+      - name: 检出代码 (Checkout)
+        uses: actions/checkout@v7
+
+      - name: 配置 APK 签名 (Configure APK Signing)
+        env:
+          ANDROID_JKS_BASE64: ${{ secrets.ANDROID_JKS_BASE64 }}
+          ANDROID_JKS_PASSWORD: ${{ secrets.ANDROID_JKS_PASSWORD }}
+          ANDROID_KEY_NAME: ${{ secrets.ANDROID_KEY_NAME }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          : "${ANDROID_JKS_BASE64:?Missing ANDROID_JKS_BASE64 secret}"
+          : "${ANDROID_JKS_PASSWORD:?Missing ANDROID_JKS_PASSWORD secret}"
+          : "${ANDROID_KEY_NAME:?Missing ANDROID_KEY_NAME secret}"
+          : "${ANDROID_KEY_PASSWORD:?Missing ANDROID_KEY_PASSWORD secret}"
+          umask 077
+          keystore="$RUNNER_TEMP/astral-release.jks"
+          printf '%s' "$ANDROID_JKS_BASE64" | base64 --decode > "$keystore"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$keystore" "$ANDROID_JKS_PASSWORD" "$ANDROID_KEY_NAME" "$ANDROID_KEY_PASSWORD" \
+            > android/key.properties
+
+      - name: 安装 Java (Install Java)
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 安装 Android SDK 和 NDK (Install Android SDK and NDK)
+        run: |
+          sdkmanager --install 'platforms;android-33' 'platforms;android-35' 'platforms;android-36' \
+            'build-tools;36.0.0' 'ndk;28.2.13676358'
+
+      - name: 安装原生构建依赖 (Install Native Build Dependencies)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libclang-dev protobuf-compiler
+
+      - name: 安装 Rust (Install Rust)
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal \
+            --target armv7-linux-androideabi,aarch64-linux-android,x86_64-linux-android
+          rustup default "$RUST_VERSION"
+
+      - name: 安装 Flutter (Install Flutter)
+        run: bash scripts/install_flutter.sh
+
+      - name: 获取 Flutter 依赖 (Get Flutter Dependencies)
+        run: flutter pub get
+
+      - name: 编译 Android APK (Build Android APK)
+        run: flutter build apk --release --no-pub --target-platform android-arm,android-arm64,android-x64
+
+      - name: 验证并整理 APK (Verify and Prepare APK)
+        run: |
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
+          native_libraries=$(unzip -Z1 "$apk")
+          for abi in armeabi-v7a arm64-v8a x86_64; do
+            grep -Fx "lib/$abi/librust_lib_astral.so" <<< "$native_libraries"
+          done
+          mv "$apk" build/app/outputs/flutter-apk/astral-android-universal.apk
+
+      - name: 上传 APK 安装包 (Upload APK)
+        uses: actions/upload-artifact@v7
+        with:
+          path: build/app/outputs/flutter-apk/astral-android-universal.apk
+          archive: false
           if-no-files-found: error
