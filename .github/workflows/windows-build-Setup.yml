@@ -152,7 +152,7 @@ jobs:
       - name: 安装 Rust (Install Rust)
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal \
-            --target armv7-linux-androideabi,aarch64-linux-android,x86_64-linux-android
+            --target aarch64-linux-android
           rustup default "$RUST_VERSION"
 
       - name: 安装 Flutter (Install Flutter)
@@ -162,21 +162,23 @@ jobs:
         run: flutter pub get
 
       - name: 编译 Android APK (Build Android APK)
-        run: flutter build apk --release --no-pub --target-platform android-arm,android-arm64,android-x64
+        run: flutter build apk --release --no-pub --target-platform android-arm64 --split-per-abi
 
       - name: 验证并整理 APK (Verify and Prepare APK)
         run: |
-          apk=build/app/outputs/flutter-apk/app-release.apk
+          apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
-          native_libraries=$(unzip -Z1 "$apk")
-          for abi in armeabi-v7a arm64-v8a x86_64; do
-            grep -Fx "lib/$abi/librust_lib_astral.so" <<< "$native_libraries"
-          done
-          mv "$apk" build/app/outputs/flutter-apk/astral-android-universal.apk
+          unzip -Z1 "$apk" lib/arm64-v8a/librust_lib_astral.so
+          native_abis=$(unzip -Z1 "$apk" 'lib/*/*.so' | cut -d/ -f2 | sort -u)
+          if [[ "$native_abis" != arm64-v8a ]]; then
+            echo "Unexpected APK ABIs: $native_abis" >&2
+            exit 1
+          fi
+          mv "$apk" build/app/outputs/flutter-apk/astral-android-arm64-v8a.apk
 
       - name: 上传 APK 安装包 (Upload APK)
         uses: actions/upload-artifact@v7
         with:
-          path: build/app/outputs/flutter-apk/astral-android-universal.apk
+          path: build/app/outputs/flutter-apk/astral-android-arm64-v8a.apk
           archive: false
           if-no-files-found: error
