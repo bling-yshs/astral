@@ -113,6 +113,25 @@ class AndroidEnvironment {
 
     final ccKey = 'CC_${target.rust}';
     final ccValue = path.join(toolchainPath, 'clang$exe');
+
+    // bindgen invokes libclang separately from the NDK C compiler.
+    String quoteClangPath(String value) => "'${value.replaceAll("'", r"'\''")}'";
+
+    final bindgenArgsKey = 'BINDGEN_EXTRA_CLANG_ARGS_${target.rust}';
+    final extraBindgenArgs = Platform.environment[bindgenArgsKey] ??
+        Platform.environment[bindgenArgsKey.replaceAll('-', '_')] ??
+        Platform.environment['BINDGEN_EXTRA_CLANG_ARGS'];
+    final sysroot = path.join(path.dirname(toolchainPath), 'sysroot');
+    final resourceDir =
+        (runCommand(ccValue, ['-print-resource-dir']).stdout as String).trim();
+    final bindgenArgs = [
+      targetArg,
+      '--sysroot=${quoteClangPath(sysroot)}',
+      '-resource-dir=${quoteClangPath(resourceDir)}',
+      if (extraBindgenArgs != null && extraBindgenArgs.isNotEmpty)
+        extraBindgenArgs,
+    ].join(' ');
+
     final cfFlagsKey = 'CFLAGS_${target.rust}';
     final cFlagsValue = targetArg;
 
@@ -156,6 +175,7 @@ class AndroidEnvironment {
       cfFlagsKey: cFlagsValue,
       cxxKey: cxxValue,
       cxxFlagsKey: cxxFlagsValue,
+      bindgenArgsKey: bindgenArgs,
       ranlibKey: ranlibValue,
       rustFlagsKey: rustFlagsValue,
       linkerKey: selfPath,
